@@ -86,13 +86,22 @@ function isStaticHosting() {
 
 function normalizeBaseUrl(rawUrl) {
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
-  if (!trimmed) return "";
-  if (!/^https?:\/\//i.test(trimmed)) return "";
-  return trimmed;
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) return "";
+    let cleanPath = parsed.pathname.replace(/\/+$/, "");
+    if (/\/api$/i.test(cleanPath)) {
+      cleanPath = cleanPath.slice(0, -4).replace(/\/+$/, "");
+    }
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return "";
+  }
 }
 
 function getApiBaseUrl() {
-  return normalizeBaseUrl(sessionStorage.getItem("sentinel_api_base_url") || "");
+  return normalizeBaseUrl(localStorage.getItem("sentinel_api_base_url") || "");
 }
 
 function resolveApiUrl(path) {
@@ -126,10 +135,10 @@ function promptBackendUrl() {
     return;
   }
   if (normalized) {
-    sessionStorage.setItem("sentinel_api_base_url", normalized);
+    localStorage.setItem("sentinel_api_base_url", normalized);
     showToast(`Backend URL set to ${normalized}`, "ok");
   } else {
-    sessionStorage.removeItem("sentinel_api_base_url");
+    localStorage.removeItem("sentinel_api_base_url");
     showToast("Backend URL reset to same-origin.", "info");
   }
   loadDashboard();
@@ -173,21 +182,34 @@ function promptOperatorKey() {
 async function apiJson(url, options = {}) {
   const key = getOperatorKey();
   const authHeader = key ? { "X-Sentinel-Key": key } : {};
-  const response = await fetch(resolveApiUrl(url), {
+  const resolvedUrl = resolveApiUrl(url);
+  const response = await fetch(resolvedUrl, {
     headers: { "Content-Type": "application/json", ...authHeader, ...(options.headers || {}) },
     ...options,
   });
+  const rawText = await response.text();
   let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
+  let parseError = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch (err) {
+      parseError = err;
+    }
   }
   if (!response.ok) {
     const detail = data?.detail || data?.message || `HTTP ${response.status}`;
     const err = new Error(detail);
     err.data = data;
     err.status = response.status;
+    throw err;
+  }
+  if (parseError || data === null) {
+    const err = new Error(
+      `Invalid JSON response from ${resolvedUrl} (HTTP ${response.status}): expected JSON payload.`
+    );
+    err.status = response.status;
+    err.cause = parseError;
     throw err;
   }
   return data;
@@ -627,27 +649,32 @@ async function loadDashboard() {
     return;
   }
 
-  try {
-    const [summary, chaos] = await Promise.all([
-      apiJson("/api/dashboard/summary"),
-      apiJson("/api/chaos/failures"),
-    ]);
+  const summaryPromise = apiJson("/api/dashboard/summary");
+  const chaosPromise = apiJson("/api/chaos/failures").catch((err) => {
+    console.error("SENTINEL chaos status sync error:", err);
+    return { reachable: false, states: {}, error: err.message };
+  });
 
+  try {
+    const summary = await summaryPromise;
     updateOperatorKeyButton(Boolean(summary.auth_enabled));
     renderOverview(summary.overview, summary.monitoring);
     renderLiveMonitoring(summary.monitoring);
     renderInvestigation(summary.ai_investigation);
     renderRecovery(summary.autonomous_recovery);
     renderVerification(summary.verification);
-    renderChaosLab(chaos);
     renderIncidentHistory(summary.incident_history);
   } catch (err) {
+    console.error("SENTINEL dashboard sync error:", err);
     updateShopEaseLink("");
     const pill = document.getElementById("monitor-pill");
     pill.textContent = "Backend Offline";
     pill.className = "pill status-danger";
     showToast(`Failed to sync dashboard: ${err.message}`, "error");
   }
+
+  const chaos = await chaosPromise;
+  renderChaosLab(chaos);
 }
 
 async function runWithBusy(fn) {
@@ -922,7 +949,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const params = new URLSearchParams(window.location.search);
   const queryApi = normalizeBaseUrl(params.get("api") || "");
   if (queryApi) {
-    sessionStorage.setItem("sentinel_api_base_url", queryApi);
+    localStorage.setItem("sentinel_api_base_url", queryApi);
   }
   wireEvents();
   loadDashboard();
