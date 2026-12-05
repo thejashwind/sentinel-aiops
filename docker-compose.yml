@@ -1,0 +1,117 @@
+services:
+  shopease:
+    build: ../shopease
+    container_name: shopease-app
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${SHOPEASE_PORT:-8001}:8001"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8001
+      SHOPEASE_DB_PATH: ${SHOPEASE_DB_PATH:-/app/data/shopease.db}
+      SHOPEASE_LOG_DIR: ${SHOPEASE_LOG_DIR:-/app/logs}
+    volumes:
+      - shopease_data:/app/data
+      - shopease_logs:/app/logs
+    networks:
+      - sentinel-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Isolated on an internal-only network with NO public ports.
+  # Grants SENTINEL ONLY container restart permission (no exec, images, or volumes).
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: sentinel-docker-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      ALLOW_RESTARTS: 1
+      EXEC: 0
+      IMAGES: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      INFO: 0
+      AUTH: 0
+      SECRETS: 0
+      SWARM: 0
+      SYSTEM: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - sentinel-internal
+    security_opt:
+      - no-new-privileges:true
+
+  sentinel:
+    build: .
+    container_name: sentinel-app
+    restart: unless-stopped
+    depends_on:
+      shopease:
+        condition: service_started
+      docker-proxy:
+        condition: service_started
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${SENTINEL_PORT:-8000}:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      HOST: 0.0.0.0
+      PORT: 8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      ENABLE_DOCS: ${ENABLE_DOCS:-false}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      SENTINEL_API_KEY: ${SENTINEL_API_KEY:-}
+      SHOPEASE_URL: ${SHOPEASE_URL:-http://shopease:8001}
+      SHOPEASE_CONTAINER_NAME: ${SHOPEASE_CONTAINER_NAME:-shopease-app}
+      DOCKER_PROXY_URL: ${DOCKER_PROXY_URL:-http://docker-proxy:2375}
+      SENTINEL_DB_PATH: ${SENTINEL_DB_PATH:-/app/data/sentinel.db}
+      SENTINEL_LOG_DIR: ${SENTINEL_LOG_DIR:-/app/logs}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-5}
+      RESTART_COOLDOWN_SECONDS: ${RESTART_COOLDOWN_SECONDS:-60}
+      MAX_RECOVERY_RETRIES: ${MAX_RECOVERY_RETRIES:-3}
+      RETRY_WINDOW_SECONDS: ${RETRY_WINDOW_SECONDS:-600}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    volumes:
+      - sentinel_data:/app/data
+      - sentinel_logs:/app/logs
+    networks:
+      - sentinel-net
+      - sentinel-internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  sentinel-net:
+    driver: bridge
+  sentinel-internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  sentinel_data:
+  sentinel_logs:
+  shopease_data:
+  shopease_logs:

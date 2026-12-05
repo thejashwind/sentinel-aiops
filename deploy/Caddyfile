@@ -1,0 +1,10 @@
+# Example Caddyfile for automatic HTTPS on a cloud VM.
+# Replace sentinel.yourdomain.com with your domain name pointing to the VM IP.
+
+sentinel.yourdomain.com {
+    reverse_proxy 127.0.0.1:8000
+}
+
+shopease.yourdomain.com {
+    reverse_proxy 127.0.0.1:8001
+}
