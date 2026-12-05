@@ -1,6 +1,6 @@
 services:
   shopease:
-    build: ../shopease
+    build: ./shopease
     container_name: shopease-app
     restart: unless-stopped
     ports:
@@ -10,6 +10,7 @@ services:
       PORT: 8001
       SHOPEASE_DB_PATH: ${SHOPEASE_DB_PATH:-/app/data/shopease.db}
       SHOPEASE_LOG_DIR: ${SHOPEASE_LOG_DIR:-/app/logs}
+      SHOPEASE_CONTROL_KEY: ${SHOPEASE_CONTROL_KEY:-}
     volumes:
       - shopease_data:/app/data
       - shopease_logs:/app/logs
@@ -73,6 +74,7 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       SENTINEL_API_KEY: ${SENTINEL_API_KEY:-}
       SHOPEASE_URL: ${SHOPEASE_URL:-http://shopease:8001}
+      SHOPEASE_CONTROL_KEY: ${SHOPEASE_CONTROL_KEY:-}
       SHOPEASE_CONTAINER_NAME: ${SHOPEASE_CONTAINER_NAME:-shopease-app}
       DOCKER_PROXY_URL: ${DOCKER_PROXY_URL:-http://docker-proxy:2375}
       SENTINEL_DB_PATH: ${SENTINEL_DB_PATH:-/app/data/sentinel.db}

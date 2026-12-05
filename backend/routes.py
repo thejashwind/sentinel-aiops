@@ -1,5 +1,5 @@
 """API routes for SENTINEL."""
-
+import os
 from contextlib import closing
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -342,9 +342,22 @@ def _toggle_chaos_failure(failure_name: str, action: str) -> dict[str, object]:
         raise HTTPException(status_code=400, detail=f"Unsupported failure type: {failure_name}")
     url = f"{monitoring_engine.target_url}/api/failures/{failure_name}/{action}"
     try:
-        resp = requests.post(url, timeout=3.0)
+        control_key = os.getenv("SHOPEASE_CONTROL_KEY", "").strip()
+
+        if not control_key:
+            raise HTTPException(
+                status_code=503,
+                detail="ShopEase control key is not configured.",
+            )
+
+        resp = requests.post(
+            url,
+            headers={"X-ShopEase-Key": control_key},
+            timeout=3.0,
+        )
         resp.raise_for_status()
         return {"reachable": True, **resp.json()}
+
     except requests.RequestException as exc:
         raise HTTPException(
             status_code=503,
@@ -426,6 +439,7 @@ def get_dashboard_summary() -> dict[str, object]:
         "monitoring": {
             "service": monitoring_engine.service_name,
             "target_url": monitoring_engine.target_url,
+            "public_url": os.getenv("SHOPEASE_PUBLIC_URL", "").strip(),
             "monitoring_running": monitoring_engine.is_running,
             "interval_seconds": monitoring_engine.interval_seconds,
             "checks_completed": monitoring_engine.checks_completed,

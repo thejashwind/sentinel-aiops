@@ -193,15 +193,49 @@ async function apiJson(url, options = {}) {
   return data;
 }
 
+function updateShopEaseLink(rawUrl) {
+  const link = document.getElementById("shopease-link");
+  if (!link) return "";
+  let publicUrl = normalizeBaseUrl(rawUrl);
+  if (publicUrl) {
+    try {
+      const parsed = new URL(publicUrl);
+      if (!parsed.hostname) publicUrl = "";
+    } catch {
+      publicUrl = "";
+    }
+  }
+  if (publicUrl) {
+    link.href = publicUrl;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.classList.remove("is-disabled");
+    link.setAttribute("aria-disabled", "false");
+    link.removeAttribute("tabindex");
+    link.title = `Open ShopEase (${publicUrl})`;
+    return publicUrl;
+  }
+  link.href = "#";
+  link.removeAttribute("target");
+  link.removeAttribute("rel");
+  link.classList.add("is-disabled");
+  link.setAttribute("aria-disabled", "true");
+  link.setAttribute("tabindex", "-1");
+  link.title = "ShopEase public URL not configured";
+  return "";
+}
+
 function renderOverview(overview, monitoring) {
   document.getElementById("kpi-total").textContent = overview.total_services ?? 0;
   document.getElementById("kpi-healthy").textContent = overview.healthy_services ?? 0;
   document.getElementById("kpi-unhealthy").textContent = overview.unhealthy_services ?? 0;
   document.getElementById("kpi-incidents").textContent = overview.active_incidents ?? 0;
 
-  const targetUrl = monitoring.target_url || "http://127.0.0.1:8001";
-  document.getElementById("overview-target").textContent = `Target: ${monitoring.service} (${targetUrl})`;
-  document.getElementById("shopease-link").href = targetUrl;
+  const publicUrl = updateShopEaseLink(monitoring?.public_url);
+  const serviceName = monitoring?.service || "ShopEase";
+  document.getElementById("overview-target").textContent = publicUrl
+    ? `Target: ${serviceName} (${publicUrl})`
+    : `Target: ${serviceName} — ShopEase public URL not configured`;
 
   const pill = document.getElementById("monitor-pill");
   if (monitoring.monitoring_running) {
@@ -583,6 +617,7 @@ async function loadDashboard() {
   updateBackendUrlButton();
 
   if (isStaticHosting() && !getApiBaseUrl()) {
+    updateShopEaseLink("");
     const pill = document.getElementById("monitor-pill");
     pill.textContent = "Connect Backend";
     pill.className = "pill status-warn";
@@ -607,6 +642,7 @@ async function loadDashboard() {
     renderChaosLab(chaos);
     renderIncidentHistory(summary.incident_history);
   } catch (err) {
+    updateShopEaseLink("");
     const pill = document.getElementById("monitor-pill");
     pill.textContent = "Backend Offline";
     pill.className = "pill status-danger";
@@ -762,6 +798,13 @@ function closeTimelineModal() {
 function wireEvents() {
   document.getElementById("btn-backend-url").addEventListener("click", promptBackendUrl);
   document.getElementById("btn-operator-key").addEventListener("click", promptOperatorKey);
+  document.getElementById("shopease-link").addEventListener("click", (e) => {
+    const link = e.currentTarget;
+    if (link.getAttribute("aria-disabled") === "true" || !normalizeBaseUrl(link.getAttribute("href"))) {
+      e.preventDefault();
+      showToast("ShopEase public URL not configured.", "info");
+    }
+  });
   document.getElementById("btn-refresh").addEventListener("click", () => loadDashboard());
   document.getElementById("btn-investigate").addEventListener("click", () =>
     runWithBusy(async () => {

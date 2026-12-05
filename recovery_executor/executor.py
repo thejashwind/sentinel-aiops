@@ -84,8 +84,16 @@ class RecoveryExecutor:
     def _deactivate_shopease_failure(self, failure_key: str) -> tuple[bool, str, dict]:
         """Deactivate a specific ShopEase failure flag via HTTP API."""
         url = f"{self.target_url}/api/failures/{failure_key}/deactivate"
+        control_key = os.getenv("SHOPEASE_CONTROL_KEY", "").strip()
+
+        if not control_key:
+            return False, "ShopEase control key is not configured.", {}
         try:
-            response = requests.post(url, timeout=5.0)
+            response = requests.post(
+                url,
+                headers={"X-ShopEase-Key": control_key},
+                timeout=5.0,
+            )
             if response.ok:
                 return (
                     True,

@@ -10,7 +10,12 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SECRET_ENV_KEYS = ("SENTINEL_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
+SECRET_ENV_KEYS = (
+    "SENTINEL_API_KEY",
+    "SHOPEASE_CONTROL_KEY",
+    "GEMINI_API_KEY",
+    "OPENAI_API_KEY",
+)
 
 
 class SecretRedactingFilter(logging.Filter):
