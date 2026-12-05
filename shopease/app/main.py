@@ -16,12 +16,20 @@ from app.logger import logger
 from app.metrics import metrics_tracker
 from app.pages import render_error_page
 from app.routes import router
+from app.store_api import api_router
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
-MONITORED_PATHS = {"/", "/products", "/api/products", "/login", "/health"}
-USER_TRAFFIC_PATHS = {"/", "/products", "/api/products", "/login"}
+EXEMPT_PREFIXES = ("/static", "/metrics", "/logs", "/api/failures", "/simulator", "/favicon.ico")
+
+
+def _is_monitored_path(path: str) -> bool:
+    return not any(path == p or path.startswith(f"{p}/") for p in EXEMPT_PREFIXES)
+
+
+def _is_user_traffic_path(path: str) -> bool:
+    return path != "/health" and _is_monitored_path(path)
 
 
 @asynccontextmanager
@@ -35,8 +43,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="ShopEase",
-    description="Demo e-commerce target application monitored by SENTINEL.",
-    version="0.1.0",
+    description="Complete e-commerce demo storefront monitored by SENTINEL.",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -58,7 +66,7 @@ def _build_error_response(
 async def monitor_and_simulate_middleware(request: Request, call_next) -> Response:
     """Apply controlled failure simulations and track metrics on app requests."""
     path = request.url.path
-    if path not in MONITORED_PATHS:
+    if not _is_monitored_path(path):
         return await call_next(request)
 
     start = time.perf_counter()
@@ -81,7 +89,7 @@ async def monitor_and_simulate_middleware(request: Request, call_next) -> Respon
 
     if (
         is_active("increased_error_rate")
-        and path in USER_TRAFFIC_PATHS
+        and _is_user_traffic_path(path)
         and random.random() < ERROR_RATE_PROBABILITY
     ):
         elapsed_ms = (time.perf_counter() - start) * 1000
@@ -120,4 +128,5 @@ async def monitor_and_simulate_middleware(request: Request, call_next) -> Respon
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(api_router)
 app.include_router(router)

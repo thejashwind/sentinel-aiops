@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 340" role="img" aria-label="CloudStride Knit Everyday Sneakers - Edition View">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="rgba(15,23,42,0.18)"/>
+      <stop offset="100%" stop-color="rgba(15,23,42,0)"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="340" rx="18" fill="url(#bg)"/>
+  <circle cx="326" cy="54" r="78" fill="rgba(255,255,255,0.35)"/>
+  <ellipse cx="200" cy="272" rx="115" ry="18" fill="url(#shadow)"/>
+  
+          <path d="M88 212 C110 170, 160 156, 200 176 L286 196 C306 202, 314 218, 304 228 L88 228 Z" fill="#0284c7"/>
+          <rect x="86" y="224" width="224" height="18" rx="9" fill="#ffffff" stroke="#1e293b" stroke-width="3"/>
+          <line x1="170" y1="176" x2="188" y2="192" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+          <line x1="190" y1="180" x2="208" y2="196" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+  <rect x="18" y="18" width="124" height="26" rx="13" fill="rgba(255,255,255,0.88)"/>
+  <text x="80" y="35" text-anchor="middle" fill="#334155" font-size="11" font-weight="700" font-family="system-ui,sans-serif">STRIDELAB</text>
+  <rect x="266" y="18" width="116" height="26" rx="13" fill="rgba(15,23,42,0.08)"/>
+  <text x="324" y="35" text-anchor="middle" fill="#475569" font-size="10.5" font-weight="600" font-family="system-ui,sans-serif">Edition View</text>
+  <text x="200" y="316" text-anchor="middle" fill="#64748b" font-size="11.5" font-weight="600" font-family="system-ui,sans-serif">Fashion and Clothing</text>
+</svg>

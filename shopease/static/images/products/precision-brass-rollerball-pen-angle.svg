@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 340" role="img" aria-label="Machined Brass Rollerball Pen - Edition View">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <radialGradient id="shadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="rgba(15,23,42,0.18)"/>
+      <stop offset="100%" stop-color="rgba(15,23,42,0)"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="340" rx="18" fill="url(#bg)"/>
+  <circle cx="326" cy="54" r="78" fill="rgba(255,255,255,0.35)"/>
+  <ellipse cx="200" cy="272" rx="115" ry="18" fill="url(#shadow)"/>
+  
+          <g transform="rotate(-35 200 185)">
+            <rect x="108" y="172" width="170" height="22" rx="8" fill="#0284c7"/>
+            <polygon points="278,172 308,183 278,194" fill="#1e293b"/>
+            <rect x="128" y="166" width="56" height="5" rx="2.5" fill="#1e293b"/>
+          </g>
+  <rect x="18" y="18" width="124" height="26" rx="13" fill="rgba(255,255,255,0.88)"/>
+  <text x="80" y="35" text-anchor="middle" fill="#334155" font-size="11" font-weight="700" font-family="system-ui,sans-serif">PAPERCRAFT</text>
+  <rect x="266" y="18" width="116" height="26" rx="13" fill="rgba(15,23,42,0.08)"/>
+  <text x="324" y="35" text-anchor="middle" fill="#475569" font-size="10.5" font-weight="600" font-family="system-ui,sans-serif">Edition View</text>
+  <text x="200" y="316" text-anchor="middle" fill="#64748b" font-size="11.5" font-weight="600" font-family="system-ui,sans-serif">Books and Stationery</text>
+</svg>
