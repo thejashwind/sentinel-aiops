@@ -31,6 +31,7 @@ const state = {
   isRefreshing: false,
   refreshPromise: null,
   refreshSeq: 0,
+  emphasizeMissingInvestigation: false,
 };
 
 function escapeHtml(value) {
@@ -40,6 +41,17 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+const htmlRenderCache = new WeakMap();
+
+function renderHtmlIfChanged(element, signature, buildHtml) {
+  if (!element) return;
+  if (htmlRenderCache.get(element) === signature) {
+    return;
+  }
+  element.innerHTML = buildHtml();
+  htmlRenderCache.set(element, signature);
 }
 
 function formatTime(iso) {
@@ -110,6 +122,10 @@ function getApiBaseUrl() {
   return normalizeBaseUrl(localStorage.getItem("sentinel_api_base_url") || "");
 }
 
+function isBackendMissing() {
+  return isStaticHosting() && !getApiBaseUrl();
+}
+
 function resolveApiUrl(path) {
   if (/^https?:\/\//i.test(path)) return path;
   const base = getApiBaseUrl();
@@ -129,16 +145,19 @@ function updateBackendUrlButton() {
   btn.className = current ? "btn btn-ghost btn-sm" : "btn btn-danger btn-sm";
 }
 
-function promptBackendUrl() {
-  const entered = window.prompt(
-    "Enter your deployed SENTINEL FastAPI HTTPS URL (for example https://sentinel.yourdomain.com). Leave empty to use same-origin:",
-    getApiBaseUrl()
-  );
-  if (entered === null) return;
+function promptBackendUrl(reasonPrefix = "") {
+  const basePrompt =
+    "Enter your deployed SENTINEL FastAPI HTTPS URL (for example https://sentinel.yourdomain.com). Leave empty to use same-origin:";
+  const message =
+    typeof reasonPrefix === "string" && reasonPrefix.trim()
+      ? `${reasonPrefix.trim()}\n\n${basePrompt}`
+      : basePrompt;
+  const entered = window.prompt(message, getApiBaseUrl());
+  if (entered === null) return false;
   const normalized = normalizeBaseUrl(entered);
   if (entered.trim() && !normalized) {
     showToast("Backend URL must start with http:// or https://", "error");
-    return;
+    return false;
   }
   if (normalized) {
     localStorage.setItem("sentinel_api_base_url", normalized);
@@ -148,66 +167,131 @@ function promptBackendUrl() {
     showToast("Backend URL reset to same-origin.", "info");
   }
   loadDashboard({ force: true });
+  return Boolean(normalized || !isStaticHosting());
+}
+
+function ensureBackendConfigured(actionLabel = "This action") {
+  if (!isBackendMissing()) return true;
+  showToast(
+    `SENTINEL Backend URL is not configured. Set the backend URL before running ${actionLabel}.`,
+    "error"
+  );
+  promptBackendUrl(`SENTINEL Backend URL is required to run ${actionLabel}.`);
+  return !isBackendMissing();
 }
 
 function getOperatorKey() {
   return sessionStorage.getItem("sentinel_operator_key") || "";
 }
 
-function renderChaosAuthStatus(authEnabled) {
-  const bar = document.getElementById("chaos-auth-status");
-  const badge = document.getElementById("chaos-auth-badge");
-  const text = document.getElementById("chaos-auth-text");
-  const actionBtn = document.getElementById("btn-chaos-operator-key");
-  if (!bar || !badge || !text || !actionBtn) return;
-
+function getAuthViewState(authEnabled) {
   const hasKey = Boolean(getOperatorKey());
-  let barClass = "chaos-auth-bar auth-neutral";
-  let badgeClass = "status-badge status-neutral";
-  let badgeText = "Auth: Offline";
-  let msg = "Connect a live SENTINEL backend to verify operator authentication requirements.";
-  let showBtn = false;
-  let btnClass = "btn btn-danger btn-sm hidden";
-  let btnText = "Set Operator Key";
-
   if (authEnabled === false) {
-    barClass = "chaos-auth-bar auth-ok";
-    badgeClass = "status-badge status-ok";
-    badgeText = "Auth: Open";
-    msg = "Server operator key authentication is disabled — Chaos Lab controls unlocked.";
-  } else if (authEnabled === true && state.lastAuthError) {
-    barClass = "chaos-auth-bar auth-danger";
-    badgeClass = "status-badge status-danger";
-    badgeText = "Auth Failed (401)";
-    msg = "Invalid or missing Operator Key. Click Set Operator Key to authenticate for this tab session.";
-    showBtn = true;
-    btnClass = "btn btn-danger btn-sm";
-    btnText = "Set Operator Key";
-  } else if (authEnabled === true && !hasKey) {
-    barClass = "chaos-auth-bar auth-warn";
-    badgeClass = "status-badge status-warn";
-    badgeText = "Operator Key Required";
-    msg = "Operator authentication required — set SENTINEL_API_KEY for this tab session before toggling failures.";
-    showBtn = true;
-    btnClass = "btn btn-danger btn-sm";
-    btnText = "Set Operator Key";
-  } else if (authEnabled === true && hasKey) {
-    barClass = "chaos-auth-bar auth-ok";
-    badgeClass = "status-badge status-ok";
-    badgeText = "Operator Key Set";
-    msg = "Session key active (stored in sessionStorage for this tab only). Chaos Lab controls unlocked.";
-    showBtn = true;
-    btnClass = "btn btn-ghost btn-sm";
-    btnText = "Update Key";
+    return {
+      modifier: "auth-ok",
+      badgeClass: "status-badge status-ok",
+      badgeText: "Auth: Open",
+      chaosText: "Server operator key authentication is disabled — Chaos Lab controls unlocked.",
+      inlineText: "Server operator auth disabled — controls unlocked.",
+      showBtn: false,
+      btnClass: "btn btn-danger btn-sm hidden",
+      btnText: "Set Operator Key",
+    };
   }
+  if (authEnabled === true && state.lastAuthError) {
+    return {
+      modifier: "auth-danger",
+      badgeClass: "status-badge status-danger",
+      badgeText: "Auth Failed (401)",
+      chaosText: "Invalid or missing Operator Key. Click Set Operator Key to authenticate for this tab session.",
+      inlineText: "Invalid or missing Operator Key (401). Set Operator Key to authenticate.",
+      showBtn: true,
+      btnClass: "btn btn-danger btn-sm",
+      btnText: "Set Operator Key",
+    };
+  }
+  if (authEnabled === true && !hasKey) {
+    return {
+      modifier: "auth-warn",
+      badgeClass: "status-badge status-warn",
+      badgeText: "Operator Key Required",
+      chaosText: "Operator authentication required — set SENTINEL_API_KEY for this tab session before toggling failures.",
+      inlineText: "Operator Key required (sessionStorage) to run actions.",
+      showBtn: true,
+      btnClass: "btn btn-danger btn-sm",
+      btnText: "Set Operator Key",
+    };
+  }
+  if (authEnabled === true && hasKey) {
+    return {
+      modifier: "auth-ok",
+      badgeClass: "status-badge status-ok",
+      badgeText: "Operator Key Set",
+      chaosText: "Session key active (stored in sessionStorage for this tab only). Chaos Lab controls unlocked.",
+      inlineText: "Session key active (tab sessionStorage only).",
+      showBtn: true,
+      btnClass: "btn btn-ghost btn-sm",
+      btnText: "Update Key",
+    };
+  }
+  return {
+    modifier: "auth-neutral",
+    badgeClass: "status-badge status-neutral",
+    badgeText: "Auth: Offline",
+    chaosText: "Connect a live SENTINEL backend to verify operator authentication requirements.",
+    inlineText: "Connect a live backend to verify operator authentication.",
+    showBtn: false,
+    btnClass: "btn btn-danger btn-sm hidden",
+    btnText: "Set Operator Key",
+  };
+}
 
-  if (bar.className !== barClass) bar.className = barClass;
-  if (badge.className !== badgeClass) badge.className = badgeClass;
-  if (badge.textContent !== badgeText) badge.textContent = badgeText;
-  if (text.textContent !== msg) text.textContent = msg;
-  if (actionBtn.className !== btnClass) actionBtn.className = btnClass;
-  if (actionBtn.textContent !== btnText) actionBtn.textContent = btnText;
-  actionBtn.setAttribute("aria-hidden", showBtn ? "false" : "true");
+function renderSectionAuthStatuses(authEnabled) {
+  const view = getAuthViewState(authEnabled);
+  const panels = [
+    {
+      barId: "chaos-auth-status",
+      baseClass: "chaos-auth-bar",
+      badgeId: "chaos-auth-badge",
+      textId: "chaos-auth-text",
+      btnEl: document.getElementById("btn-chaos-operator-key"),
+      useChaosText: true,
+    },
+    {
+      barId: "inv-auth-status",
+      baseClass: "inline-auth-bar",
+      badgeId: "inv-auth-badge",
+      textId: "inv-auth-text",
+      btnEl: document.querySelector("#inv-auth-status [data-open-operator-key]"),
+      useChaosText: false,
+    },
+    {
+      barId: "rec-auth-status",
+      baseClass: "inline-auth-bar",
+      badgeId: "rec-auth-badge",
+      textId: "rec-auth-text",
+      btnEl: document.querySelector("#rec-auth-status [data-open-operator-key]"),
+      useChaosText: false,
+    },
+  ];
+
+  for (const cfg of panels) {
+    const bar = document.getElementById(cfg.barId);
+    const badge = document.getElementById(cfg.badgeId);
+    const text = document.getElementById(cfg.textId);
+    const actionBtn = cfg.btnEl;
+    if (!bar || !badge || !text || !actionBtn) continue;
+
+    const barClass = `${cfg.baseClass} ${view.modifier}`;
+    const msg = cfg.useChaosText ? view.chaosText : view.inlineText;
+    if (bar.className !== barClass) bar.className = barClass;
+    if (badge.className !== view.badgeClass) badge.className = view.badgeClass;
+    if (badge.textContent !== view.badgeText) badge.textContent = view.badgeText;
+    if (text.textContent !== msg) text.textContent = msg;
+    if (actionBtn.className !== view.btnClass) actionBtn.className = view.btnClass;
+    if (actionBtn.textContent !== view.btnText) actionBtn.textContent = view.btnText;
+    actionBtn.setAttribute("aria-hidden", view.showBtn ? "false" : "true");
+  }
 }
 
 function updateOperatorKeyButton(authEnabled) {
@@ -224,7 +308,7 @@ function updateOperatorKeyButton(authEnabled) {
       btn.className = hasKey && !state.lastAuthError ? "btn btn-success btn-sm" : "btn btn-danger btn-sm";
     }
   }
-  renderChaosAuthStatus(authEnabled);
+  renderSectionAuthStatuses(authEnabled);
 }
 
 function promptOperatorKey(reasonPrefix = "") {
@@ -253,6 +337,11 @@ function promptOperatorKey(reasonPrefix = "") {
 }
 
 async function apiJson(url, options = {}) {
+  if (!/^https?:\/\//i.test(url) && isBackendMissing()) {
+    const err = new Error("Backend URL is not configured for static GitHub Pages hosting.");
+    err.code = "BACKEND_URL_MISSING";
+    throw err;
+  }
   const key = getOperatorKey();
   const authHeader = key ? { "X-Sentinel-Key": key } : {};
   const resolvedUrl = resolveApiUrl(url);
@@ -437,11 +526,17 @@ function renderLiveMonitoring(monitoring) {
   document.getElementById("log-count").textContent = `${logs.length} error log(s)`;
   const logList = document.getElementById("error-logs-list");
   if (logs.length === 0) {
-    logList.innerHTML = '<p class="empty-state">No application error logs collected yet.</p>';
+    renderHtmlIfChanged(
+      logList,
+      "empty",
+      () => '<p class="empty-state">No application error logs collected yet.</p>'
+    );
   } else {
-    logList.innerHTML = logs
-      .map(
-        (log) => `
+    const logSig = JSON.stringify(logs.map((l) => [l.log_timestamp, l.level, l.message]));
+    renderHtmlIfChanged(logList, logSig, () =>
+      logs
+        .map(
+          (log) => `
         <div class="log-item">
           <div class="log-item-head">
             <strong>${escapeHtml(log.level)}</strong>
@@ -450,9 +545,27 @@ function renderLiveMonitoring(monitoring) {
           <div>${escapeHtml(log.message)}</div>
         </div>
       `
-      )
-      .join("");
+        )
+        .join("")
+    );
   }
+}
+
+function updateRecoveryPrereqHint(emphasizeMissing = state.emphasizeMissingInvestigation) {
+  const hint = document.getElementById("rec-prereq-hint");
+  if (!hint) return;
+  if (state.latestIncidentId) {
+    state.emphasizeMissingInvestigation = false;
+    const readyText = `Ready: Execute Recommended targets diagnosed Incident #${state.latestIncidentId}.`;
+    if (hint.textContent !== readyText) hint.textContent = readyText;
+    if (hint.className !== "inline-hint muted-meta") hint.className = "inline-hint muted-meta";
+    return;
+  }
+  const missingText =
+    "Run AI Investigation in Section 03 first before Execute Recommended, or choose an allowlisted action below.";
+  const targetClass = emphasizeMissing ? "inline-hint inline-hint-warn" : "inline-hint muted-meta";
+  if (hint.textContent !== missingText) hint.textContent = missingText;
+  if (hint.className !== targetClass) hint.className = targetClass;
 }
 
 function renderInvestigation(aiData) {
@@ -471,6 +584,7 @@ function renderInvestigation(aiData) {
     idBadge.textContent = "No investigation yet";
     idBadge.className = "pill pill-neutral";
     sourceBadge.textContent = "Source: --";
+    updateRecoveryPrereqHint();
     return;
   }
 
@@ -485,9 +599,11 @@ function renderInvestigation(aiData) {
   causeEl.classList.remove("empty-state");
 
   const points = inv.evidence_collected?.summary_points || [];
-  evList.innerHTML = points.length
-    ? points.map((p) => `<li>${escapeHtml(p)}</li>`).join("")
-    : '<li class="empty-state">No evidence summary points recorded.</li>';
+  renderHtmlIfChanged(evList, JSON.stringify(points), () =>
+    points.length
+      ? points.map((p) => `<li>${escapeHtml(p)}</li>`).join("")
+      : '<li class="empty-state">No evidence summary points recorded.</li>'
+  );
 
   impactEl.textContent = inv.impact_on_application;
   impactEl.classList.remove("empty-state");
@@ -496,6 +612,7 @@ function renderInvestigation(aiData) {
   actionTitle.textContent = action.title || "--";
   actionIdEl.textContent = action.action_id || "--";
   actionReasonEl.textContent = `Reason: ${inv.reason_for_selecting_action || "--"}`;
+  updateRecoveryPrereqHint();
 }
 
 function renderRecovery(recData) {
@@ -540,17 +657,21 @@ function renderRecovery(recData) {
     resEl.classList.remove("empty-state");
   }
 
+  updateRecoveryPrereqHint();
+
   const pending = recData?.pending_approvals || [];
   const box = document.getElementById("pending-approvals-box");
   const list = document.getElementById("pending-approvals-list");
   if (pending.length === 0) {
     box.classList.add("hidden");
-    list.innerHTML = "";
+    renderHtmlIfChanged(list, "empty", () => "");
   } else {
     box.classList.remove("hidden");
-    list.innerHTML = pending
-      .map(
-        (p) => `
+    const pendingSig = JSON.stringify(pending.map((p) => [p.id, p.action_id, p.message]));
+    renderHtmlIfChanged(list, pendingSig, () =>
+      pending
+        .map(
+          (p) => `
         <div class="approval-row">
           <div>
             <strong>#${Number(p.id)} • ${escapeHtml(p.action_id)}</strong>
@@ -562,8 +683,9 @@ function renderRecovery(recData) {
           </div>
         </div>
       `
-      )
-      .join("");
+        )
+        .join("")
+    );
   }
 }
 
@@ -691,30 +813,45 @@ function renderIncidentHistory(historyData) {
   const tbody = document.getElementById("history-tbody");
 
   if (incidents.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No incidents recorded in SQLite yet.</td></tr>';
+    renderHtmlIfChanged(
+      tbody,
+      "empty",
+      () => '<tr><td colspan="6" class="empty-state">No incidents recorded in SQLite yet.</td></tr>'
+    );
     return;
   }
 
-  tbody.innerHTML = incidents
-    .map((inc) => {
-      const actions = inc.actions_performed || [];
-      const actionsHtml = actions.length
-        ? `<div class="action-chip-list">${actions
-            .map(
-              (a) =>
-                `<span class="action-chip">${escapeHtml(a.action_id)} (${escapeHtml(a.status)})</span>`
-            )
-            .join("")}</div>`
-        : `<span class="muted-meta">Recommended: ${escapeHtml(inc.recommended_action_id || "--")}</span>`;
+  const historySig = JSON.stringify(
+    incidents.map((inc) => [
+      inc.id,
+      inc.status,
+      inc.recovery_outcome,
+      inc.recovery_time_seconds,
+      (inc.actions_performed || []).map((a) => `${a.action_id}:${a.status}`),
+    ])
+  );
 
-      const recoveryLabel =
-        inc.recovery_time_seconds !== null && inc.recovery_time_seconds !== undefined
-          ? formatDuration(inc.recovery_time_seconds)
-          : inc.status === "escalated"
-          ? "Escalated"
-          : "Pending";
+  renderHtmlIfChanged(tbody, historySig, () =>
+    incidents
+      .map((inc) => {
+        const actions = inc.actions_performed || [];
+        const actionsHtml = actions.length
+          ? `<div class="action-chip-list">${actions
+              .map(
+                (a) =>
+                  `<span class="action-chip">${escapeHtml(a.action_id)} (${escapeHtml(a.status)})</span>`
+              )
+              .join("")}</div>`
+          : `<span class="muted-meta">Recommended: ${escapeHtml(inc.recommended_action_id || "--")}</span>`;
 
-      return `
+        const recoveryLabel =
+          inc.recovery_time_seconds !== null && inc.recovery_time_seconds !== undefined
+            ? formatDuration(inc.recovery_time_seconds)
+            : inc.status === "escalated"
+            ? "Escalated"
+            : "Pending";
+
+        return `
         <tr>
           <td>
             <strong>#${Number(inc.id)}</strong>
@@ -735,8 +872,9 @@ function renderIncidentHistory(historyData) {
           </td>
         </tr>
       `;
-    })
-    .join("");
+      })
+      .join("")
+  );
 }
 
 async function loadDashboard({ force = false } = {}) {
@@ -806,7 +944,7 @@ async function loadDashboard({ force = false } = {}) {
   return refreshTask;
 }
 
-async function runWithBusy(fn, actionLabel = "Another operation") {
+async function runWithBusy(fn, actionLabel = "Another operation", buttonEl = null, loadingText = "") {
   if (state.isBusy) {
     showToast(
       `${state.busyLabel || "Another operation"} is currently running. Please wait until it completes.`,
@@ -817,6 +955,14 @@ async function runWithBusy(fn, actionLabel = "Another operation") {
   state.isBusy = true;
   state.busyLabel = actionLabel;
   document.body.classList.add("is-action-busy");
+  const origButtonText = buttonEl ? buttonEl.textContent : "";
+  if (buttonEl) {
+    buttonEl.classList.add("is-loading");
+    buttonEl.setAttribute("aria-busy", "true");
+    if (loadingText) {
+      buttonEl.textContent = loadingText;
+    }
+  }
   try {
     await fn();
     return true;
@@ -824,7 +970,97 @@ async function runWithBusy(fn, actionLabel = "Another operation") {
     state.isBusy = false;
     state.busyLabel = "";
     document.body.classList.remove("is-action-busy");
+    if (buttonEl && buttonEl.isConnected) {
+      buttonEl.classList.remove("is-loading");
+      buttonEl.removeAttribute("aria-busy");
+      if (loadingText) {
+        buttonEl.textContent = origButtonText;
+      }
+    }
   }
+}
+
+async function runOperatorAction({
+  actionLabel,
+  buttonEl = null,
+  loadingText = "",
+  refreshOnError = true,
+  errorPrefix = "",
+  fn,
+}) {
+  if (!ensureBackendConfigured(actionLabel)) {
+    return false;
+  }
+  let authRequired = false;
+  const ran = await runWithBusy(
+    async () => {
+      try {
+        const result = await fn();
+        if (result !== false && state.lastAuthError) {
+          state.lastAuthError = false;
+          updateOperatorKeyButton(state.authEnabled);
+        }
+      } catch (err) {
+        console.error(`SENTINEL ${actionLabel} error:`, err?.status || err?.message || err);
+        if (err?.code === "BACKEND_URL_MISSING") {
+          promptBackendUrl(`SENTINEL Backend URL is required to run ${actionLabel}.`);
+        } else if (err?.status === 401) {
+          authRequired = true;
+          state.lastAuthError = true;
+          if (state.authEnabled === null) {
+            state.authEnabled = true;
+          }
+          updateOperatorKeyButton(state.authEnabled);
+          showToast(
+            `Operator authentication required (HTTP 401) for ${actionLabel}. Configure your SENTINEL Operator Key.`,
+            "error"
+          );
+        } else {
+          const prefix = errorPrefix || `${actionLabel} failed`;
+          showToast(`${prefix}: ${err?.message || "Unexpected error"}`, "error");
+        }
+        if (refreshOnError) {
+          await loadDashboard({ force: true });
+        }
+      }
+    },
+    actionLabel,
+    buttonEl,
+    loadingText
+  );
+
+  if (ran && authRequired) {
+    promptOperatorKey(`${actionLabel} failed (HTTP 401): Invalid or missing X-Sentinel-Key.`);
+  }
+  return ran;
+}
+
+function formatExecutionToast(res) {
+  const prefix = res?.id
+    ? `Execution #${res.id} (${res.action_id})`
+    : `Action '${res?.action_id || "selected"}'`;
+  if (res?.status === "executed") {
+    return { message: `${prefix}: executed`, kind: "ok" };
+  }
+  if (res?.status === "skipped_healthy") {
+    return {
+      message: `${prefix}: skipped_healthy — target appears healthy.`,
+      kind: "info",
+    };
+  }
+  if (res?.status === "pending_approval") {
+    return {
+      message: `${prefix}: pending_approval — review in Pending Human Approvals.`,
+      kind: "info",
+    };
+  }
+  if (String(res?.status || "").startsWith("blocked_") || res?.status === "failed") {
+    return {
+      message: `${prefix}: ${res.status} — ${res.message || "execution blocked or failed."}`,
+      kind: "error",
+    };
+  }
+  return { message: `${prefix}: ${res?.status || "completed"}`, kind: "info" };
 }
 
 async function handleInvestigate() {
@@ -841,16 +1077,19 @@ async function handleInvestigate() {
 
 async function handleExecuteRecommended() {
   if (!state.latestIncidentId) {
-    showToast("Run AI Investigation first so SENTINEL knows which incident to recover.", "error");
-    return null;
+    state.emphasizeMissingInvestigation = true;
+    updateRecoveryPrereqHint();
+    showToast(
+      "AI Investigation must run first in Section 03 before Execute Recommended can execute a plan.",
+      "error"
+    );
+    return false;
   }
   const res = await apiJson(`/api/executor/execute-from-investigation/${state.latestIncidentId}`, {
     method: "POST",
   });
-  showToast(
-    `Execution #${res.id} (${res.action_id}): ${res.status}`,
-    res.status === "executed" ? "ok" : "info"
-  );
+  const toastInfo = formatExecutionToast(res);
+  showToast(toastInfo.message, toastInfo.kind);
   await loadDashboard({ force: true });
   return res;
 }
@@ -883,7 +1122,7 @@ async function handleAutonomousCycle() {
       `Cycle stopped safely: Incident #${inv.incident_id} root cause is uncertain.`,
       "info"
     );
-    return;
+    return inv;
   }
 
   showToast(`Step 2/3: Executing ${inv.recommended_recovery_action.action_id}...`, "info");
@@ -894,7 +1133,7 @@ async function handleAutonomousCycle() {
 
   if (exec.status === "pending_approval") {
     showToast("Sensitive action queued for human approval in Section 04.", "info");
-    return;
+    return exec;
   }
 
   showToast("Step 3/3: Verifying ShopEase recovery...", "info");
@@ -914,6 +1153,7 @@ async function handleAutonomousCycle() {
       : `Autonomous cycle escalated Incident #${inv.incident_id}: recovery verification failed.`,
     ver.outcome === "verified_recovered" ? "ok" : "error"
   );
+  return ver;
 }
 
 async function openTimelineModal(incidentId) {
@@ -963,12 +1203,15 @@ function closeTimelineModal() {
 }
 
 function wireEvents() {
-  document.getElementById("btn-backend-url").addEventListener("click", promptBackendUrl);
+  document.getElementById("btn-backend-url").addEventListener("click", () => promptBackendUrl());
   document.getElementById("btn-operator-key").addEventListener("click", () => promptOperatorKey());
   const chaosKeyBtn = document.getElementById("btn-chaos-operator-key");
   if (chaosKeyBtn) {
     chaosKeyBtn.addEventListener("click", () => promptOperatorKey());
   }
+  document.querySelectorAll("[data-open-operator-key]").forEach((btn) => {
+    btn.addEventListener("click", () => promptOperatorKey());
+  });
   document.getElementById("shopease-link").addEventListener("click", (e) => {
     const link = e.currentTarget;
     if (link.getAttribute("aria-disabled") === "true" || !normalizeBaseUrl(link.getAttribute("href"))) {
@@ -977,30 +1220,36 @@ function wireEvents() {
     }
   });
   document.getElementById("btn-refresh").addEventListener("click", () => loadDashboard());
-  document.getElementById("btn-investigate").addEventListener("click", () =>
-    runWithBusy(async () => {
-      try {
-        await handleInvestigate();
-      } catch (err) {
-        showToast(`Investigation failed: ${err.message}`, "error");
-      }
-    }, "AI Investigation")
+  document.getElementById("btn-investigate").addEventListener("click", (e) =>
+    runOperatorAction({
+      actionLabel: "AI Investigation",
+      buttonEl: e.currentTarget,
+      loadingText: "Investigating...",
+      errorPrefix: "Investigation failed",
+      fn: handleInvestigate,
+    })
   );
-  document.getElementById("btn-execute-recommended").addEventListener("click", () =>
-    runWithBusy(async () => {
-      try {
-        await handleExecuteRecommended();
-      } catch (err) {
-        showToast(`Execution failed: ${err.message}`, "error");
-        await loadDashboard({ force: true });
-      }
-    }, "Recovery execution")
+  document.getElementById("btn-execute-recommended").addEventListener("click", (e) =>
+    runOperatorAction({
+      actionLabel: "Recovery execution",
+      buttonEl: e.currentTarget,
+      loadingText: "Executing...",
+      errorPrefix: "Execution failed",
+      fn: handleExecuteRecommended,
+    })
   );
-  document.getElementById("btn-execute-selected").addEventListener("click", () =>
-    runWithBusy(async () => {
-      const actionId = document.getElementById("manual-action-select").value;
-      if (!actionId) return;
-      try {
+  document.getElementById("btn-execute-selected").addEventListener("click", (e) =>
+    runOperatorAction({
+      actionLabel: "Manual recovery action",
+      buttonEl: e.currentTarget,
+      loadingText: "Executing...",
+      errorPrefix: "Action blocked/failed",
+      fn: async () => {
+        const actionId = document.getElementById("manual-action-select").value;
+        if (!actionId) {
+          showToast("Select an allowlisted recovery action first.", "error");
+          return false;
+        }
         const res = await apiJson("/api/executor/execute", {
           method: "POST",
           body: JSON.stringify({
@@ -1008,31 +1257,30 @@ function wireEvents() {
             incident_id: state.latestIncidentId,
           }),
         });
-        showToast(`Action '${actionId}': ${res.status}`, res.status === "executed" ? "ok" : "info");
-      } catch (err) {
-        showToast(`Action blocked/failed: ${err.message}`, "error");
-      }
-      await loadDashboard({ force: true });
-    }, "Manual recovery action")
-  );
-  document.getElementById("btn-verify").addEventListener("click", () =>
-    runWithBusy(async () => {
-      try {
-        await handleVerify();
-      } catch (err) {
-        showToast(`Verification failed: ${err.message}`, "error");
-      }
-    }, "Recovery verification")
-  );
-  document.getElementById("btn-auto-cycle").addEventListener("click", () =>
-    runWithBusy(async () => {
-      try {
-        await handleAutonomousCycle();
-      } catch (err) {
-        showToast(`Autonomous cycle error: ${err.message}`, "error");
+        const toastInfo = formatExecutionToast(res);
+        showToast(toastInfo.message, toastInfo.kind);
         await loadDashboard({ force: true });
-      }
-    }, "Autonomous recovery cycle")
+        return res;
+      },
+    })
+  );
+  document.getElementById("btn-verify").addEventListener("click", (e) =>
+    runOperatorAction({
+      actionLabel: "Recovery verification",
+      buttonEl: e.currentTarget,
+      loadingText: "Verifying...",
+      errorPrefix: "Verification failed",
+      fn: handleVerify,
+    })
+  );
+  document.getElementById("btn-auto-cycle").addEventListener("click", (e) =>
+    runOperatorAction({
+      actionLabel: "Autonomous recovery cycle",
+      buttonEl: e.currentTarget,
+      loadingText: "Running Cycle...",
+      errorPrefix: "Autonomous cycle error",
+      fn: handleAutonomousCycle,
+    })
   );
 
   // Delegated Chaos Lab buttons
@@ -1041,35 +1289,16 @@ function wireEvents() {
     if (!btn) return;
     const key = btn.getAttribute("data-chaos-key");
     const op = btn.getAttribute("data-chaos-op");
-    let authRequired = false;
-    runWithBusy(async () => {
-      try {
+    runOperatorAction({
+      actionLabel: "Chaos Lab action",
+      buttonEl: btn,
+      loadingText: op === "activate" ? "Activating..." : "Deactivating...",
+      errorPrefix: "Chaos Lab error",
+      fn: async () => {
         await apiJson(`/api/chaos/failures/${key}/${op}`, { method: "POST" });
-        state.lastAuthError = false;
-        updateOperatorKeyButton(state.authEnabled);
         showToast(`Chaos Lab: ${key} ${op}d.`, op === "activate" ? "info" : "ok");
-      } catch (err) {
-        console.error("SENTINEL Chaos Lab error:", err.status || err.message);
-        if (err.status === 401) {
-          authRequired = true;
-          state.lastAuthError = true;
-          if (state.authEnabled === null) {
-            state.authEnabled = true;
-          }
-          updateOperatorKeyButton(state.authEnabled);
-          showToast(
-            "Operator authentication required (HTTP 401). Configure your SENTINEL Operator Key.",
-            "error"
-          );
-        } else {
-          showToast(`Chaos Lab error: ${err.message}`, "error");
-        }
-      }
-      await loadDashboard({ force: true });
-    }, "Chaos Lab action").then((ran) => {
-      if (ran && authRequired) {
-        promptOperatorKey("Chaos Lab request failed (HTTP 401): Invalid or missing X-Sentinel-Key.");
-      }
+        await loadDashboard({ force: true });
+      },
     });
   });
 
@@ -1077,22 +1306,27 @@ function wireEvents() {
   document.getElementById("pending-approvals-list").addEventListener("click", (e) => {
     const appBtn = e.target.closest("[data-approve-id]");
     const rejBtn = e.target.closest("[data-reject-id]");
-    if (!appBtn && !rejBtn) return;
+    const targetBtn = appBtn || rejBtn;
+    if (!targetBtn) return;
 
     const id = appBtn ? appBtn.getAttribute("data-approve-id") : rejBtn.getAttribute("data-reject-id");
     const op = appBtn ? "approve" : "reject";
-    runWithBusy(async () => {
-      try {
+    runOperatorAction({
+      actionLabel: "Approval decision",
+      buttonEl: targetBtn,
+      loadingText: op === "approve" ? "Approving..." : "Rejecting...",
+      errorPrefix: "Approval error",
+      fn: async () => {
         const res = await apiJson(`/api/executor/approvals/${id}/${op}`, {
           method: "POST",
           body: JSON.stringify({ reviewer: "human_operator" }),
         });
-        showToast(`Execution #${id} ${op}d (${res.status}).`, op === "approve" ? "ok" : "info");
-      } catch (err) {
-        showToast(`Approval error: ${err.message}`, "error");
-      }
-      await loadDashboard({ force: true });
-    }, "Approval decision");
+        const label = op === "approve" ? "approved" : "rejected";
+        showToast(`Execution #${id} ${label} (${res.status}).`, op === "approve" ? "ok" : "info");
+        await loadDashboard({ force: true });
+        return res;
+      },
+    });
   });
 
   // Delegated Timeline modal trigger

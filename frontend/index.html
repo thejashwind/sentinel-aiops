@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SENTINEL — Autonomous Operations Command Center</title>
-  <link rel="stylesheet" href="./styles.css?v=20261206-2" />
+  <link rel="stylesheet" href="./styles.css?v=20261206-3" />
 </head>
 <body>
   <header class="topbar">
@@ -175,6 +175,18 @@
             <span id="inv-source-badge" class="muted-meta">Source: --</span>
           </div>
 
+          <div id="inv-auth-status" class="inline-auth-bar auth-neutral" role="status" aria-live="polite">
+            <div class="inline-auth-copy">
+              <span id="inv-auth-badge" class="status-badge status-neutral">Auth: Checking...</span>
+              <span id="inv-auth-text" class="inline-auth-text">
+                Checking operator authentication...
+              </span>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm hidden" data-open-operator-key>
+              Set Operator Key
+            </button>
+          </div>
+
           <div class="detail-block">
             <h4>Root Cause</h4>
             <p id="inv-root-cause" class="detail-text empty-state">
@@ -222,6 +234,22 @@
             <span id="rec-id-badge" class="pill pill-neutral">No execution yet</span>
             <span id="rec-time-badge" class="muted-meta">Timestamp: --</span>
           </div>
+
+          <div id="rec-auth-status" class="inline-auth-bar auth-neutral" role="status" aria-live="polite">
+            <div class="inline-auth-copy">
+              <span id="rec-auth-badge" class="status-badge status-neutral">Auth: Checking...</span>
+              <span id="rec-auth-text" class="inline-auth-text">
+                Checking operator authentication...
+              </span>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm hidden" data-open-operator-key>
+              Set Operator Key
+            </button>
+          </div>
+
+          <p id="rec-prereq-hint" class="inline-hint muted-meta">
+            Run AI Investigation in Section 03 first before Execute Recommended, or choose an allowlisted action below.
+          </p>
 
           <div class="detail-grid-3">
             <div class="detail-mini">
@@ -391,6 +419,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261206-2"></script>
+  <script src="./app.js?v=20261206-3"></script>
 </body>
 </html>
