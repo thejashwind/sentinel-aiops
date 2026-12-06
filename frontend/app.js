@@ -25,6 +25,12 @@ const state = {
   latestIncidentId: null,
   latestExecutionId: null,
   isBusy: false,
+  busyLabel: "",
+  authEnabled: null,
+  lastAuthError: false,
+  isRefreshing: false,
+  refreshPromise: null,
+  refreshSeq: 0,
 };
 
 function escapeHtml(value) {
@@ -141,33 +147,97 @@ function promptBackendUrl() {
     localStorage.removeItem("sentinel_api_base_url");
     showToast("Backend URL reset to same-origin.", "info");
   }
-  loadDashboard();
+  loadDashboard({ force: true });
 }
 
 function getOperatorKey() {
   return sessionStorage.getItem("sentinel_operator_key") || "";
 }
 
-function updateOperatorKeyButton(authEnabled) {
-  const btn = document.getElementById("btn-operator-key");
-  if (!btn) return;
-  if (!authEnabled) {
-    btn.classList.add("hidden");
-    return;
-  }
-  btn.classList.remove("hidden");
+function renderChaosAuthStatus(authEnabled) {
+  const bar = document.getElementById("chaos-auth-status");
+  const badge = document.getElementById("chaos-auth-badge");
+  const text = document.getElementById("chaos-auth-text");
+  const actionBtn = document.getElementById("btn-chaos-operator-key");
+  if (!bar || !badge || !text || !actionBtn) return;
+
   const hasKey = Boolean(getOperatorKey());
-  btn.textContent = hasKey ? "Operator Key Set" : "Set Operator Key";
-  btn.className = hasKey ? "btn btn-success btn-sm" : "btn btn-danger btn-sm";
+  let barClass = "chaos-auth-bar auth-neutral";
+  let badgeClass = "status-badge status-neutral";
+  let badgeText = "Auth: Offline";
+  let msg = "Connect a live SENTINEL backend to verify operator authentication requirements.";
+  let showBtn = false;
+  let btnClass = "btn btn-danger btn-sm hidden";
+  let btnText = "Set Operator Key";
+
+  if (authEnabled === false) {
+    barClass = "chaos-auth-bar auth-ok";
+    badgeClass = "status-badge status-ok";
+    badgeText = "Auth: Open";
+    msg = "Server operator key authentication is disabled — Chaos Lab controls unlocked.";
+  } else if (authEnabled === true && state.lastAuthError) {
+    barClass = "chaos-auth-bar auth-danger";
+    badgeClass = "status-badge status-danger";
+    badgeText = "Auth Failed (401)";
+    msg = "Invalid or missing Operator Key. Click Set Operator Key to authenticate for this tab session.";
+    showBtn = true;
+    btnClass = "btn btn-danger btn-sm";
+    btnText = "Set Operator Key";
+  } else if (authEnabled === true && !hasKey) {
+    barClass = "chaos-auth-bar auth-warn";
+    badgeClass = "status-badge status-warn";
+    badgeText = "Operator Key Required";
+    msg = "Operator authentication required — set SENTINEL_API_KEY for this tab session before toggling failures.";
+    showBtn = true;
+    btnClass = "btn btn-danger btn-sm";
+    btnText = "Set Operator Key";
+  } else if (authEnabled === true && hasKey) {
+    barClass = "chaos-auth-bar auth-ok";
+    badgeClass = "status-badge status-ok";
+    badgeText = "Operator Key Set";
+    msg = "Session key active (stored in sessionStorage for this tab only). Chaos Lab controls unlocked.";
+    showBtn = true;
+    btnClass = "btn btn-ghost btn-sm";
+    btnText = "Update Key";
+  }
+
+  if (bar.className !== barClass) bar.className = barClass;
+  if (badge.className !== badgeClass) badge.className = badgeClass;
+  if (badge.textContent !== badgeText) badge.textContent = badgeText;
+  if (text.textContent !== msg) text.textContent = msg;
+  if (actionBtn.className !== btnClass) actionBtn.className = btnClass;
+  if (actionBtn.textContent !== btnText) actionBtn.textContent = btnText;
+  actionBtn.setAttribute("aria-hidden", showBtn ? "false" : "true");
 }
 
-function promptOperatorKey() {
-  const entered = window.prompt(
-    "Enter the SENTINEL_API_KEY configured on the server (stored for this browser tab session only):",
-    getOperatorKey()
-  );
+function updateOperatorKeyButton(authEnabled) {
+  if (authEnabled === false) {
+    state.lastAuthError = false;
+  }
+  const btn = document.getElementById("btn-operator-key");
+  if (btn) {
+    if (!authEnabled) {
+      btn.className = "btn btn-ghost hidden";
+    } else {
+      const hasKey = Boolean(getOperatorKey());
+      btn.textContent = hasKey && !state.lastAuthError ? "Operator Key Set" : "Set Operator Key";
+      btn.className = hasKey && !state.lastAuthError ? "btn btn-success btn-sm" : "btn btn-danger btn-sm";
+    }
+  }
+  renderChaosAuthStatus(authEnabled);
+}
+
+function promptOperatorKey(reasonPrefix = "") {
+  const basePrompt =
+    "Enter the SENTINEL_API_KEY configured on the server (stored for this browser tab session only):";
+  const promptText =
+    typeof reasonPrefix === "string" && reasonPrefix.trim()
+      ? `${reasonPrefix.trim()}\n\n${basePrompt}`
+      : basePrompt;
+  const entered = window.prompt(promptText, getOperatorKey());
   if (entered !== null) {
     const trimmed = entered.trim();
+    state.lastAuthError = false;
     if (trimmed) {
       sessionStorage.setItem("sentinel_operator_key", trimmed);
       showToast("Operator key saved for this session.", "ok");
@@ -175,8 +245,11 @@ function promptOperatorKey() {
       sessionStorage.removeItem("sentinel_operator_key");
       showToast("Operator key cleared.", "info");
     }
-    loadDashboard();
+    updateOperatorKeyButton(state.authEnabled);
+    return loadDashboard({ force: true });
   }
+  updateOperatorKeyButton(state.authEnabled);
+  return null;
 }
 
 async function apiJson(url, options = {}) {
@@ -549,36 +622,67 @@ function renderChaosLab(chaosData) {
   const reachable = Boolean(chaosData?.reachable);
   const states = chaosData?.states || {};
 
-  if (reachable) {
-    badge.textContent = "ShopEase Connected";
-    badge.className = "pill status-ok";
-  } else {
-    badge.textContent = "ShopEase Unreachable";
-    badge.className = "pill status-danger";
+  const connText = reachable ? "ShopEase Connected" : "ShopEase Unreachable";
+  const connClass = reachable ? "pill status-ok" : "pill status-danger";
+  if (badge.textContent !== connText) badge.textContent = connText;
+  if (badge.className !== connClass) badge.className = connClass;
+
+  const hasAllCards = CHAOS_DEFINITIONS.every((item) => {
+    const card = grid.querySelector(`.chaos-card[data-chaos-card="${item.key}"]`);
+    return (
+      card &&
+      card.querySelector("[data-chaos-badge]") &&
+      card.querySelector(`button[data-chaos-key="${item.key}"][data-chaos-op="activate"]`) &&
+      card.querySelector(`button[data-chaos-key="${item.key}"][data-chaos-op="deactivate"]`)
+    );
+  });
+
+  if (!hasAllCards) {
+    grid.innerHTML = CHAOS_DEFINITIONS.map((item) => {
+      const active = Boolean(states[item.key]);
+      return `
+        <article class="chaos-card ${active ? "chaos-active" : ""}" data-chaos-card="${escapeHtml(item.key)}">
+          <div class="chaos-top">
+            <h4>${escapeHtml(item.title)}</h4>
+            <span class="status-badge ${active ? "status-danger" : "status-ok"}" data-chaos-badge>
+              ${active ? "ACTIVE" : "INACTIVE"}
+            </span>
+          </div>
+          <p class="chaos-desc">${escapeHtml(item.description)}</p>
+          <div class="chaos-buttons">
+            <button type="button" class="btn btn-danger btn-sm" data-chaos-key="${escapeHtml(item.key)}" data-chaos-op="activate" ${!reachable || active ? "disabled" : ""}>
+              Activate
+            </button>
+            <button type="button" class="btn btn-success btn-sm" data-chaos-key="${escapeHtml(item.key)}" data-chaos-op="deactivate" ${!reachable || !active ? "disabled" : ""}>
+              Deactivate
+            </button>
+          </div>
+        </article>
+      `;
+    }).join("");
+    return;
   }
 
-  grid.innerHTML = CHAOS_DEFINITIONS.map((item) => {
+  for (const item of CHAOS_DEFINITIONS) {
     const active = Boolean(states[item.key]);
-    return `
-      <article class="chaos-card ${active ? "chaos-active" : ""}">
-        <div class="chaos-top">
-          <h4>${escapeHtml(item.title)}</h4>
-          <span class="status-badge ${active ? "status-danger" : "status-ok"}">
-            ${active ? "ACTIVE" : "INACTIVE"}
-          </span>
-        </div>
-        <p class="chaos-desc">${escapeHtml(item.description)}</p>
-        <div class="chaos-buttons">
-          <button type="button" class="btn btn-danger btn-sm" data-chaos-key="${escapeHtml(item.key)}" data-chaos-op="activate" ${!reachable || active ? "disabled" : ""}>
-            Activate
-          </button>
-          <button type="button" class="btn btn-success btn-sm" data-chaos-key="${escapeHtml(item.key)}" data-chaos-op="deactivate" ${!reachable || !active ? "disabled" : ""}>
-            Deactivate
-          </button>
-        </div>
-      </article>
-    `;
-  }).join("");
+    const card = grid.querySelector(`.chaos-card[data-chaos-card="${item.key}"]`);
+    const statusBadge = card.querySelector("[data-chaos-badge]");
+    const activateBtn = card.querySelector(`button[data-chaos-key="${item.key}"][data-chaos-op="activate"]`);
+    const deactivateBtn = card.querySelector(`button[data-chaos-key="${item.key}"][data-chaos-op="deactivate"]`);
+
+    const targetCardClass = active ? "chaos-card chaos-active" : "chaos-card";
+    if (card.className !== targetCardClass) card.className = targetCardClass;
+
+    const badgeText = active ? "ACTIVE" : "INACTIVE";
+    const badgeClass = `status-badge ${active ? "status-danger" : "status-ok"}`;
+    if (statusBadge.textContent.trim() !== badgeText) statusBadge.textContent = badgeText;
+    if (statusBadge.className !== badgeClass) statusBadge.className = badgeClass;
+
+    const disableActivate = !reachable || active;
+    const disableDeactivate = !reachable || !active;
+    if (activateBtn.disabled !== disableActivate) activateBtn.disabled = disableActivate;
+    if (deactivateBtn.disabled !== disableDeactivate) deactivateBtn.disabled = disableDeactivate;
+  }
 }
 
 function renderIncidentHistory(historyData) {
@@ -635,10 +739,12 @@ function renderIncidentHistory(historyData) {
     .join("");
 }
 
-async function loadDashboard() {
+async function loadDashboard({ force = false } = {}) {
   updateBackendUrlButton();
 
   if (isStaticHosting() && !getApiBaseUrl()) {
+    state.authEnabled = null;
+    updateOperatorKeyButton(null);
     updateShopEaseLink("");
     const pill = document.getElementById("monitor-pill");
     pill.textContent = "Connect Backend";
@@ -649,41 +755,75 @@ async function loadDashboard() {
     return;
   }
 
-  const summaryPromise = apiJson("/api/dashboard/summary");
-  const chaosPromise = apiJson("/api/chaos/failures").catch((err) => {
-    console.error("SENTINEL chaos status sync error:", err);
-    return { reachable: false, states: {}, error: err.message };
-  });
-
-  try {
-    const summary = await summaryPromise;
-    updateOperatorKeyButton(Boolean(summary.auth_enabled));
-    renderOverview(summary.overview, summary.monitoring);
-    renderLiveMonitoring(summary.monitoring);
-    renderInvestigation(summary.ai_investigation);
-    renderRecovery(summary.autonomous_recovery);
-    renderVerification(summary.verification);
-    renderIncidentHistory(summary.incident_history);
-  } catch (err) {
-    console.error("SENTINEL dashboard sync error:", err);
-    updateShopEaseLink("");
-    const pill = document.getElementById("monitor-pill");
-    pill.textContent = "Backend Offline";
-    pill.className = "pill status-danger";
-    showToast(`Failed to sync dashboard: ${err.message}`, "error");
+  if (state.refreshPromise && !force) {
+    return state.refreshPromise;
   }
 
-  const chaos = await chaosPromise;
-  renderChaosLab(chaos);
+  const seq = ++state.refreshSeq;
+  state.isRefreshing = true;
+
+  const refreshTask = (async () => {
+    const summaryPromise = apiJson("/api/dashboard/summary");
+    const chaosPromise = apiJson("/api/chaos/failures").catch((err) => {
+      console.error("SENTINEL chaos status sync error:", err);
+      return { reachable: false, states: {}, error: err.message };
+    });
+
+    try {
+      const summary = await summaryPromise;
+      if (seq !== state.refreshSeq) return;
+      state.authEnabled = Boolean(summary.auth_enabled);
+      updateOperatorKeyButton(state.authEnabled);
+      renderOverview(summary.overview, summary.monitoring);
+      renderLiveMonitoring(summary.monitoring);
+      renderInvestigation(summary.ai_investigation);
+      renderRecovery(summary.autonomous_recovery);
+      renderVerification(summary.verification);
+      renderIncidentHistory(summary.incident_history);
+    } catch (err) {
+      if (seq !== state.refreshSeq) return;
+      console.error("SENTINEL dashboard sync error:", err);
+      state.authEnabled = null;
+      updateOperatorKeyButton(null);
+      updateShopEaseLink("");
+      const pill = document.getElementById("monitor-pill");
+      pill.textContent = "Backend Offline";
+      pill.className = "pill status-danger";
+      showToast(`Failed to sync dashboard: ${err.message}`, "error");
+    }
+
+    const chaos = await chaosPromise;
+    if (seq !== state.refreshSeq) return;
+    renderChaosLab(chaos);
+  })().finally(() => {
+    if (state.refreshSeq === seq) {
+      state.isRefreshing = false;
+      state.refreshPromise = null;
+    }
+  });
+
+  state.refreshPromise = refreshTask;
+  return refreshTask;
 }
 
-async function runWithBusy(fn) {
-  if (state.isBusy) return;
+async function runWithBusy(fn, actionLabel = "Another operation") {
+  if (state.isBusy) {
+    showToast(
+      `${state.busyLabel || "Another operation"} is currently running. Please wait until it completes.`,
+      "info"
+    );
+    return false;
+  }
   state.isBusy = true;
+  state.busyLabel = actionLabel;
+  document.body.classList.add("is-action-busy");
   try {
     await fn();
+    return true;
   } finally {
     state.isBusy = false;
+    state.busyLabel = "";
+    document.body.classList.remove("is-action-busy");
   }
 }
 
@@ -695,7 +835,7 @@ async function handleInvestigate() {
       : `Incident #${report.incident_id} diagnosed -> ${report.recommended_recovery_action.action_id}`,
     report.is_uncertain ? "info" : "ok"
   );
-  await loadDashboard();
+  await loadDashboard({ force: true });
   return report;
 }
 
@@ -711,7 +851,7 @@ async function handleExecuteRecommended() {
     `Execution #${res.id} (${res.action_id}): ${res.status}`,
     res.status === "executed" ? "ok" : "info"
   );
-  await loadDashboard();
+  await loadDashboard({ force: true });
   return res;
 }
 
@@ -729,14 +869,14 @@ async function handleVerify() {
     ver.message,
     ver.outcome === "verified_recovered" ? "ok" : "error"
   );
-  await loadDashboard();
+  await loadDashboard({ force: true });
   return ver;
 }
 
 async function handleAutonomousCycle() {
   showToast("Step 1/3: Running AI Investigation...", "info");
   const inv = await apiJson("/api/recovery/investigate", { method: "POST" });
-  await loadDashboard();
+  await loadDashboard({ force: true });
 
   if (inv.is_uncertain) {
     showToast(
@@ -750,7 +890,7 @@ async function handleAutonomousCycle() {
   const exec = await apiJson(`/api/executor/execute-from-investigation/${inv.incident_id}`, {
     method: "POST",
   });
-  await loadDashboard();
+  await loadDashboard({ force: true });
 
   if (exec.status === "pending_approval") {
     showToast("Sensitive action queued for human approval in Section 04.", "info");
@@ -766,7 +906,7 @@ async function handleAutonomousCycle() {
       allow_retry: true,
     }),
   });
-  await loadDashboard();
+  await loadDashboard({ force: true });
 
   showToast(
     ver.outcome === "verified_recovered"
@@ -824,7 +964,11 @@ function closeTimelineModal() {
 
 function wireEvents() {
   document.getElementById("btn-backend-url").addEventListener("click", promptBackendUrl);
-  document.getElementById("btn-operator-key").addEventListener("click", promptOperatorKey);
+  document.getElementById("btn-operator-key").addEventListener("click", () => promptOperatorKey());
+  const chaosKeyBtn = document.getElementById("btn-chaos-operator-key");
+  if (chaosKeyBtn) {
+    chaosKeyBtn.addEventListener("click", () => promptOperatorKey());
+  }
   document.getElementById("shopease-link").addEventListener("click", (e) => {
     const link = e.currentTarget;
     if (link.getAttribute("aria-disabled") === "true" || !normalizeBaseUrl(link.getAttribute("href"))) {
@@ -840,7 +984,7 @@ function wireEvents() {
       } catch (err) {
         showToast(`Investigation failed: ${err.message}`, "error");
       }
-    })
+    }, "AI Investigation")
   );
   document.getElementById("btn-execute-recommended").addEventListener("click", () =>
     runWithBusy(async () => {
@@ -848,9 +992,9 @@ function wireEvents() {
         await handleExecuteRecommended();
       } catch (err) {
         showToast(`Execution failed: ${err.message}`, "error");
-        await loadDashboard();
+        await loadDashboard({ force: true });
       }
-    })
+    }, "Recovery execution")
   );
   document.getElementById("btn-execute-selected").addEventListener("click", () =>
     runWithBusy(async () => {
@@ -868,8 +1012,8 @@ function wireEvents() {
       } catch (err) {
         showToast(`Action blocked/failed: ${err.message}`, "error");
       }
-      await loadDashboard();
-    })
+      await loadDashboard({ force: true });
+    }, "Manual recovery action")
   );
   document.getElementById("btn-verify").addEventListener("click", () =>
     runWithBusy(async () => {
@@ -878,7 +1022,7 @@ function wireEvents() {
       } catch (err) {
         showToast(`Verification failed: ${err.message}`, "error");
       }
-    })
+    }, "Recovery verification")
   );
   document.getElementById("btn-auto-cycle").addEventListener("click", () =>
     runWithBusy(async () => {
@@ -886,25 +1030,46 @@ function wireEvents() {
         await handleAutonomousCycle();
       } catch (err) {
         showToast(`Autonomous cycle error: ${err.message}`, "error");
-        await loadDashboard();
+        await loadDashboard({ force: true });
       }
-    })
+    }, "Autonomous recovery cycle")
   );
 
   // Delegated Chaos Lab buttons
   document.getElementById("chaos-grid").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-chaos-key]");
+    const btn = e.target.closest("button[data-chaos-key][data-chaos-op]");
     if (!btn) return;
     const key = btn.getAttribute("data-chaos-key");
     const op = btn.getAttribute("data-chaos-op");
+    let authRequired = false;
     runWithBusy(async () => {
       try {
         await apiJson(`/api/chaos/failures/${key}/${op}`, { method: "POST" });
+        state.lastAuthError = false;
+        updateOperatorKeyButton(state.authEnabled);
         showToast(`Chaos Lab: ${key} ${op}d.`, op === "activate" ? "info" : "ok");
       } catch (err) {
-        showToast(`Chaos Lab error: ${err.message}`, "error");
+        console.error("SENTINEL Chaos Lab error:", err.status || err.message);
+        if (err.status === 401) {
+          authRequired = true;
+          state.lastAuthError = true;
+          if (state.authEnabled === null) {
+            state.authEnabled = true;
+          }
+          updateOperatorKeyButton(state.authEnabled);
+          showToast(
+            "Operator authentication required (HTTP 401). Configure your SENTINEL Operator Key.",
+            "error"
+          );
+        } else {
+          showToast(`Chaos Lab error: ${err.message}`, "error");
+        }
       }
-      await loadDashboard();
+      await loadDashboard({ force: true });
+    }, "Chaos Lab action").then((ran) => {
+      if (ran && authRequired) {
+        promptOperatorKey("Chaos Lab request failed (HTTP 401): Invalid or missing X-Sentinel-Key.");
+      }
     });
   });
 
@@ -926,8 +1091,8 @@ function wireEvents() {
       } catch (err) {
         showToast(`Approval error: ${err.message}`, "error");
       }
-      await loadDashboard();
-    });
+      await loadDashboard({ force: true });
+    }, "Approval decision");
   });
 
   // Delegated Timeline modal trigger
@@ -954,7 +1119,7 @@ document.addEventListener("DOMContentLoaded", () => {
   wireEvents();
   loadDashboard();
   setInterval(() => {
-    if (!state.isBusy) {
+    if (!state.isBusy && !state.isRefreshing) {
       loadDashboard();
     }
   }, 3000);

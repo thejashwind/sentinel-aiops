@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SENTINEL — Autonomous Operations Command Center</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261206-2" />
 </head>
 <body>
   <header class="topbar">
@@ -326,6 +326,17 @@
           <p class="panel-intro">
             Inject controlled failures into the live ShopEase target application and observe SENTINEL detect, investigate, recover, and verify.
           </p>
+          <div id="chaos-auth-status" class="chaos-auth-bar auth-neutral" role="status" aria-live="polite">
+            <div class="chaos-auth-copy">
+              <span id="chaos-auth-badge" class="status-badge status-neutral">Auth: Checking...</span>
+              <span id="chaos-auth-text" class="chaos-auth-text">
+                Checking SENTINEL operator authentication status...
+              </span>
+            </div>
+            <button id="btn-chaos-operator-key" type="button" class="btn btn-danger btn-sm hidden">
+              Set Operator Key
+            </button>
+          </div>
           <div id="chaos-grid" class="chaos-grid"></div>
         </article>
       </section>
@@ -380,6 +391,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=20261206"></script>
+  <script src="./app.js?v=20261206-2"></script>
 </body>
 </html>
